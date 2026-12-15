@@ -9,6 +9,30 @@ const readline = require('readline');
 const POLL_MS = 60_000;
 const TIMEOUT_MS = 20_000;
 
+// Every `codex app-server` start runs a background plugin-marketplace sync
+// (git ls-remote + git clone into ~/.codex/.tmp). Reading quota needs no
+// plugins, and a poll that ends the server within seconds leaves those clones
+// behind, one per poll. Turning plugins off for this probe skips the sync.
+const APP_SERVER_ARGS = ['-c', 'features.plugins=false', 'app-server'];
+
+// On Windows child.kill() ends codex.exe only, so any git it started keeps
+// running and its half-written clone is never cleaned up. taskkill /T ends the
+// whole tree. Elsewhere a plain kill is enough.
+function killProcessTree(child, { platform = process.platform, spawnProcess = spawn } = {}) {
+  if (!child) return;
+  if (platform === 'win32' && child.pid) {
+    try {
+      const killer = spawnProcess('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      killer.on('error', () => child.kill());
+      return;
+    } catch { /* fall through to a plain kill */ }
+  }
+  child.kill();
+}
+
 function findCodex(env = process.env) {
   if (env.CODEX_EXECUTABLE) return env.CODEX_EXECUTABLE;
   const candidates = (env.PATH || env.Path || '').split(path.delimiter)
@@ -70,7 +94,9 @@ function parseRateLimits(result, now = Date.now()) {
 
 // Use Codex's documented stdio API and its own login handling. No conversation
 // or model turn is created; the monitor never reads or copies OAuth credentials.
-function readRateLimits(executable, { spawnProcess = spawn, timeoutMs = TIMEOUT_MS, signal } = {}) {
+function readRateLimits(executable, {
+  spawnProcess = spawn, timeoutMs = TIMEOUT_MS, signal, killTree = killProcessTree,
+} = {}) {
   return new Promise((resolve, reject) => {
     let child;
     let lines;
@@ -81,16 +107,18 @@ function readRateLimits(executable, { spawnProcess = spawn, timeoutMs = TIMEOUT_
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
+      // End the process tree before closing stdin, so Codex cannot start
+      // shutting down on EOF and orphan its git children first.
+      killTree(child);
       lines?.close();
       child?.stdin.destroy();
-      child?.kill();
       if (error) reject(error);
       else resolve(result);
     };
     const abort = () => finish(new Error('Codex read cancelled'));
     if (signal?.aborted) return abort();
     try {
-      child = spawnProcess(executable, ['app-server'], {
+      child = spawnProcess(executable, APP_SERVER_ARGS, {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'ignore'],
         cwd: os.homedir(),
@@ -149,4 +177,6 @@ function startOpenAI(onChange) {
   return () => { stopped = true; clearTimeout(timer); controller.abort(); };
 }
 
-module.exports = { findCodex, parseRateLimits, readRateLimits, startOpenAI };
+module.exports = {
+  APP_SERVER_ARGS, findCodex, killProcessTree, parseRateLimits, readRateLimits, startOpenAI,
+};
