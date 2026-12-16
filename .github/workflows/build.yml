@@ -1,0 +1,50 @@
+name: Build Windows
+
+# Builds the Setup and Portable exe on Windows for every push and pull request,
+# so a build can be tested without a local Windows toolchain. On a version tag
+# the exe files are also attached to that tag's release, created as a draft if
+# it does not exist yet; publishing the release stays a manual step.
+
+on:
+  push:
+    branches: [main, 'release/**', 'fix/**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+      # --publish never: electron-builder must not upload anything on its own.
+      - run: npm run dist -- --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usage-monitor-${{ github.sha }}
+          path: dist/*.exe
+          if-no-files-found: error
+
+      - name: Attach exe to the tag's draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "$TAG" --notes ""
+          gh release upload "$TAG" dist/*.exe --clobber
