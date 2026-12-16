@@ -133,7 +133,7 @@ Install Codex and sign in with your ChatGPT subscription, then restart Usage Mon
 
 Discovery checks native executables on PATH, standard npm installation locations, and the Windows Codex desktop app's local bin directory. For a custom installation, set `CODEX_EXECUTABLE` to the full path of `codex.exe`. Codex handles authentication and honors its existing `CODEX_HOME`; the monitor does not read or copy login credentials.
 
-The [official app-server interface](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) is used only to initialize and read rate limits, without creating conversations. Failed polls retain their original timestamps and turn stale after three minutes. A passed reset time also marks a reading stale until it is refreshed, rather than assuming zero usage. Missing Codex or unavailable quota is shown as a panel hint.
+The [official app-server interface](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) is used only to initialize and read rate limits, without creating conversations. Failed polls retain their original timestamps and turn stale after three minutes. A passed reset time also marks a reading stale until it is refreshed, rather than assuming zero usage. Once Codex has been read on this machine, a missing Codex or unavailable quota is shown as a panel hint; a source that has never been read, Codex or Antigravity, shows nothing at all.
 
 ## Known limitations
 

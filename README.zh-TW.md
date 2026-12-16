@@ -135,7 +135,7 @@ Claude 的百分比只能透過 Claude Code 的 statusline 在本機取得。打
 
 程式會搜尋 PATH 中的原生 Codex、npm 標準安裝位置與 Windows Codex 桌面版的本機 bin 目錄；自訂安裝可設定環境變數 `CODEX_EXECUTABLE` 為 `codex.exe` 完整路徑。登入狀態由 Codex 自行處理，支援它原本的 `CODEX_HOME` 設定，監控器不讀取或複製登入憑證。此來源不是 ChatGPT 一般聊天額度或 OpenAI API 帳單。
 
-使用 [OpenAI 官方 app-server 額度介面](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)，僅初始化並讀取額度，不建立對話。連線失敗時保留原讀數，超過 3 分鐘標示過期；跨過重置時間但尚未取得新讀數時也會標示過期，不假設用量為零。未偵測到 Codex 或無法取得額度時，面板會顯示提示。
+使用 [OpenAI 官方 app-server 額度介面](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)，僅初始化並讀取額度，不建立對話。連線失敗時保留原讀數，超過 3 分鐘標示過期；跨過重置時間但尚未取得新讀數時也會標示過期，不假設用量為零。曾經讀到過 Codex 額度的電腦，之後找不到 Codex 或無法取得額度時面板會顯示提示；從沒讀到過就完全不顯示 Codex，Antigravity 也一樣。
 
 ## 已知限制
 

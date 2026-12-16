@@ -7,6 +7,7 @@ const https = require('https');
 const { execFile } = require('child_process');
 const { scriptPath } = require('./resources');
 const { startOpenAI } = require('./openai');
+const { createSeen, gateHints } = require('./seen');
 
 // Claude's status line reports used_percentage on a 0-100 scale; Antigravity
 // reports remaining as a 0-1 fraction. Everything below this line is 0-100, so
@@ -157,7 +158,7 @@ async function readServer(port, csrf, call = rpc) {
 // Without a row of its own, a missing Antigravity reading simply vanished from
 // the panel, and nothing said whether the app was closed or the read failed.
 function antigravityStatus(text, now = Date.now()) {
-  return metric('ag:status', 'Antigravity', 'antigravity', null, null, now, text);
+  return { ...metric('ag:status', 'Antigravity', 'antigravity', null, null, now, text), hint: true };
 }
 
 async function fetchAntigravity({
@@ -364,7 +365,7 @@ function summarize(metrics, now = Date.now()) {
   return { metrics: decorated, highest: target, recent: target };
 }
 
-function start(onUpdate) {
+function start(onUpdate, seen = createSeen()) {
   let claude = [];
   let antigravity = [];
   let openai = [];
@@ -372,7 +373,7 @@ function start(onUpdate) {
   const emit = () => onUpdate(summarize([...claude, ...antigravity, ...openai]));
 
   const stopOpenAI = startOpenAI((next) => {
-    openai = next;
+    openai = gateHints('openai', next, seen);
     emit();
   });
 
@@ -387,7 +388,7 @@ function start(onUpdate) {
     // Like Codex, a failed poll keeps the last real reading, which turns stale
     // on its own, instead of wiping it; the status row shows only when there is
     // nothing real to keep.
-    if (result.ok || !antigravityOk) antigravity = result.metrics;
+    if (result.ok || !antigravityOk) antigravity = gateHints('antigravity', result.metrics, seen);
     antigravityOk = result.ok || antigravityOk;
     emit();
   };

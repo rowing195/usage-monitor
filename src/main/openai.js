@@ -169,7 +169,8 @@ function startOpenAI(onChange) {
     onChange(latest.length ? latest : [{
       key: 'openai:status', label: 'OpenAI Codex', source: 'openai',
       usedPct: null, resetsAt: null, updatedAt: Date.now(), accent: 'openai',
-      text: executable ? '請確認 Codex 登入／連線' : '請安裝 Codex',
+      text: executable ? '請確認 Codex 登入／連線' : '找不到 Codex',
+      hint: true,
     }]);
     timer = setTimeout(poll, POLL_MS);
   };

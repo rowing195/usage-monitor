@@ -135,3 +135,35 @@ test('unwraps the summary from its response envelope', async () => {
   ));
   assert.equal(read.summary, summary);
 });
+
+const { gateHints } = require('../src/main/seen');
+
+function memorySeen(initial = {}) {
+  const seen = { ...initial };
+  return { has: (s) => seen[s] === true, mark: (s) => { seen[s] = true; }, seen };
+}
+
+test('a source never read shows no hint at all', () => {
+  const store = memorySeen();
+  const hint = [{ key: 'ag:status', hint: true, text: '請開啟 Antigravity' }];
+  assert.deepEqual(gateHints('antigravity', hint, store), []);
+  assert.equal(store.has('antigravity'), false);
+});
+
+test('a real reading marks the source, and later hints show', () => {
+  const store = memorySeen();
+  gateHints('openai', [{ key: 'openai:5h', usedPct: 10 }], store);
+  assert.equal(store.has('openai'), true);
+  const hint = [{ key: 'openai:status', hint: true, text: '找不到 Codex' }];
+  assert.deepEqual(gateHints('openai', hint, store), hint);
+});
+
+test('remembers seen sources across restarts', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const { createSeen } = require('../src/main/seen');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'seen-')), 'seen.json');
+  createSeen(file).mark('antigravity');
+  assert.equal(createSeen(file).has('antigravity'), true);
+  assert.equal(createSeen(file).has('openai'), false);
+});
