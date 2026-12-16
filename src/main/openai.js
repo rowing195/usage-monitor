@@ -15,22 +15,51 @@ const TIMEOUT_MS = 20_000;
 // behind, one per poll. Turning plugins off for this probe skips the sync.
 const APP_SERVER_ARGS = ['-c', 'features.plugins=false', 'app-server'];
 
+const KILL_TIMEOUT_MS = 3_000;
+
 // On Windows child.kill() ends codex.exe only, so any git it started keeps
 // running and its half-written clone is never cleaned up. taskkill /T ends the
 // whole tree. Elsewhere a plain kill is enough.
-function killProcessTree(child, { platform = process.platform, spawnProcess = spawn } = {}) {
-  if (!child) return;
-  if (platform === 'win32' && child.pid) {
+//
+// taskkill runs as its own process, so this resolves only once it has finished
+// (or timed out). The caller must keep Codex's stdin open until then: if Codex
+// sees EOF first it can exit on its own, taskkill then finds no PID, and the
+// git children are left behind. A failed or timed-out taskkill falls back to
+// a plain kill so codex.exe itself never outlives the read.
+function killProcessTree(child, {
+  platform = process.platform, spawnProcess = spawn, timeoutMs = KILL_TIMEOUT_MS,
+} = {}) {
+  if (!child) return Promise.resolve();
+  if (platform !== 'win32' || !child.pid) {
+    child.kill();
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    let timer;
+    const end = (fallback) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (fallback) {
+        try { child.kill(); } catch { /* already gone */ }
+      }
+      resolve();
+    };
+    let killer;
     try {
-      const killer = spawnProcess('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+      killer = spawnProcess('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
         windowsHide: true,
         stdio: 'ignore',
       });
-      killer.on('error', () => child.kill());
+    } catch {
+      end(true);
       return;
-    } catch { /* fall through to a plain kill */ }
-  }
-  child.kill();
+    }
+    timer = setTimeout(() => end(true), timeoutMs);
+    killer.on('error', () => end(true));
+    killer.on('exit', (code) => end(code !== 0));
+  });
 }
 
 function findCodex(env = process.env) {
@@ -107,13 +136,18 @@ function readRateLimits(executable, {
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
-      // End the process tree before closing stdin, so Codex cannot start
-      // shutting down on EOF and orphan its git children first.
-      killTree(child);
-      lines?.close();
-      child?.stdin.destroy();
-      if (error) reject(error);
-      else resolve(result);
+      // End the process tree, and wait for that to finish, before closing
+      // stdin, so Codex cannot start shutting down on EOF and orphan its git
+      // children first.
+      Promise.resolve()
+        .then(() => killTree(child))
+        .catch(() => {})
+        .then(() => {
+          lines?.close();
+          child?.stdin.destroy();
+          if (error) reject(error);
+          else resolve(result);
+        });
     };
     const abort = () => finish(new Error('Codex read cancelled'));
     if (signal?.aborted) return abort();
@@ -156,12 +190,15 @@ function startOpenAI(onChange) {
   let latest = [];
   let timer;
   let stopped = false;
+  let inflight = Promise.resolve();
   const controller = new AbortController();
   const poll = async () => {
     const executable = findCodex();
     try {
       if (!executable) throw new Error('Codex not installed');
-      latest = parseRateLimits(await readRateLimits(executable, { signal: controller.signal }));
+      const read = readRateLimits(executable, { signal: controller.signal });
+      inflight = read.catch(() => {});
+      latest = parseRateLimits(await read);
     } catch {
       // Preserve the original timestamp so a failed poll cannot freshen a value.
     }
@@ -175,9 +212,16 @@ function startOpenAI(onChange) {
     timer = setTimeout(poll, POLL_MS);
   };
   poll();
-  return () => { stopped = true; clearTimeout(timer); controller.abort(); };
+  // Resolves once a read that was running has ended its process tree, so the
+  // app can wait for that before it exits.
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    controller.abort();
+    return inflight;
+  };
 }
 
 module.exports = {
-  APP_SERVER_ARGS, findCodex, killProcessTree, parseRateLimits, readRateLimits, startOpenAI,
+  APP_SERVER_ARGS, KILL_TIMEOUT_MS, findCodex, killProcessTree, parseRateLimits, readRateLimits, startOpenAI,
 };

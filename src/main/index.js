@@ -12,6 +12,9 @@ const tray = require('./tray');
 // Quitting is one click away from the orb, so where it sat has to survive it.
 const STATE_FILE = path.join(os.homedir(), '.usage-monitor', 'window-state.json');
 const SETTINGS_FILE = path.join(os.homedir(), '.usage-monitor', 'settings.json');
+// Longer than openai.js's taskkill timeout, so a running Codex read can end
+// its process tree before the app exits.
+const QUIT_WAIT_MS = 4_000;
 
 const DEFAULT_SETTINGS = {
   theme: 'wood', // Which look the renderer wears; see the themes in styles.css.
@@ -379,7 +382,19 @@ if (!app.requestSingleInstanceLock()) {
       tray.update(next);
       enforceAlwaysOnTop();
     });
-    app.once('before-quit', stopProviders);
+    // Hold the quit until a Codex read that was running has ended its whole
+    // process tree, so quitting cannot orphan its git children. A cap keeps a
+    // stuck taskkill from blocking the exit.
+    let stopping = false;
+    app.on('before-quit', (event) => {
+      if (stopping) return;
+      stopping = true;
+      event.preventDefault();
+      const cap = new Promise((resolve) => setTimeout(resolve, QUIT_WAIT_MS));
+      Promise.race([Promise.resolve(stopProviders()), cap])
+        .catch(() => {})
+        .then(() => app.quit());
+    });
   });
 
   app.on('window-all-closed', () => app.quit());
