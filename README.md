@@ -26,7 +26,7 @@ Usage Monitor is a small always-on-top desktop orb for Windows that tracks **rem
 
 The orb's ring color tells you at a glance how close you are to a limit. Click it to open a panel with the exact numbers, reset countdowns, and per-source detail. Drag it to a screen edge and it docks into a slim, unobtrusive tab.
 
-This project exists because "usage" dashboards that report token counts don't answer the question that actually matters mid-session: **how much room is left before I get cut off?** See [HANDOFF.md](HANDOFF.md) for the full research trail behind that distinction, including the API paths that were evaluated and rejected (notably the undocumented OAuth usage endpoint, which as of 2026-02-19 is a Consumer ToS violation for this exact use case).
+This project exists because "usage" dashboards that report token counts don't answer the question that actually matters mid-session: **how much room is left before I get cut off?** Other API paths were evaluated and rejected, notably the undocumented OAuth usage endpoint, which as of 2026-02-19 is a Consumer ToS violation for this exact use case.
 
 ## Features
 
@@ -137,7 +137,7 @@ The [official app-server interface](https://learn.chatgpt.com/docs/app-server#6-
 
 ## Known limitations
 
-- **The Claude side will often show grey.** If your main usage is the Claude desktop app rather than Claude Code, quota it burns won't show up until you next send a message in Claude Code — there's no compliant way around this (see HANDOFF.md for what was tried and rejected).
+- **The Claude side will often show grey.** If your main usage is the Claude desktop app rather than Claude Code, quota it burns won't show up until you next send a message in Claude Code — there's no compliant way around this.
 - **Windows only.** The window-docking math, drag handling, and Antigravity discovery script are all Windows-specific.
 - **No code signing.** Windows SmartScreen will warn on first run of a downloaded build; choose "More info → Run anyway."
 - **Launch at login is installed-builds-only.** A portable build re-unpacks into a fresh temp directory every launch, so there is no stable path to hand the registry — the switch is greyed out there, and in a dev checkout.
