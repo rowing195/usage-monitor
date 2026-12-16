@@ -25,7 +25,7 @@ const STALE_MS = {
 const ANTIGRAVITY_POLL_MS = 60 * 1000;
 const DISCOVERY_TIMEOUT_MS = 15 * 1000;
 const RPC_TIMEOUT_MS = 5 * 1000;
-const RPC_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
+const RPC_SERVICE = '/exa.language_server_pb.LanguageServerService';
 
 // `accent` drives the colour a metric is drawn in, independent of severity.
 function metric(key, label, source, usedPct, resetsAt, updatedAt, text = null, accent = 'default') {
@@ -98,13 +98,13 @@ function discoverServers() {
   });
 }
 
-function getUserStatus(port, csrf) {
+function rpc(port, csrf, method) {
   return new Promise((resolve) => {
     const req = https.request(
       {
         hostname: '127.0.0.1',
         port,
-        path: RPC_PATH,
+        path: `${RPC_SERVICE}/${method}`,
         method: 'POST',
         timeout: RPC_TIMEOUT_MS,
         rejectUnauthorized: false, // The language server uses a self-signed cert.
@@ -119,24 +119,39 @@ function getUserStatus(port, csrf) {
         let body = '';
         res.on('data', (c) => (body += c));
         res.on('end', () => {
-          if (res.statusCode !== 200) return resolve({ status: null, code: res.statusCode });
+          if (res.statusCode !== 200) return resolve({ body: null, code: res.statusCode });
           try {
-            resolve({ status: JSON.parse(body).userStatus ?? null, code: res.statusCode });
+            resolve({ body: JSON.parse(body), code: res.statusCode });
           } catch {
-            resolve({ status: null, code: res.statusCode });
+            resolve({ body: null, code: res.statusCode });
           }
         });
       }
     );
 
-    req.on('error', () => resolve({ status: null, code: null }));
+    req.on('error', () => resolve({ body: null, code: null }));
     req.on('timeout', () => {
       req.destroy();
-      resolve({ status: null, code: null });
+      resolve({ body: null, code: null });
     });
     req.write(JSON.stringify({ metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'en' } }));
     req.end();
   });
+}
+
+// The Antigravity 2.x app reports its 5-hour and weekly pools through
+// RetrieveUserQuotaSummary. The older IDE has no such method (404) and gives
+// per-model quota in GetUserStatus instead, which the app no longer fills in.
+// Ask for both: the summary wins when it has buckets, and GetUserStatus still
+// supplies the credit balances.
+async function readServer(port, csrf, call = rpc) {
+  const summary = await call(port, csrf, 'RetrieveUserQuotaSummary');
+  const user = await call(port, csrf, 'GetUserStatus');
+  return {
+    summary: summary.body?.response ?? summary.body ?? null,
+    status: user.body?.userStatus ?? null,
+    code: user.code ?? summary.code,
+  };
 }
 
 // Without a row of its own, a missing Antigravity reading simply vanished from
@@ -146,7 +161,7 @@ function antigravityStatus(text, now = Date.now()) {
 }
 
 async function fetchAntigravity({
-  discover = discoverServers, query = getUserStatus, now = () => Date.now(),
+  discover = discoverServers, query = readServer, now = () => Date.now(),
 } = {}) {
   const servers = await discover();
   if (servers === null) return { metrics: [antigravityStatus('偵測 Antigravity 失敗', now())], ok: false };
@@ -156,11 +171,14 @@ async function fetchAntigravity({
   let answered = false;
   for (const server of servers) {
     for (const port of server.ports ?? []) {
-      const { status, code } = await query(port, server.csrf);
+      const { status, summary, code } = await query(port, server.csrf);
       if (code !== null && code !== undefined) lastCode = code;
-      if (!status) continue;
+      if (!status && !summary) continue;
       answered = true;
-      const metrics = parseUserStatus(status, now());
+      const pools = summary ? parseQuotaSummary(summary, now()) : [];
+      const metrics = pools.length
+        ? [...pools, ...(status ? parseCredits(status, now()) : [])]
+        : status ? parseUserStatus(status, now()) : [];
       if (metrics.length) return { metrics, ok: true };
     }
   }
@@ -217,6 +235,12 @@ function parseUserStatus(status, now = Date.now()) {
     );
   }
 
+  out.push(...parseCredits(status, now));
+  return out;
+}
+
+function parseCredits(status, now = Date.now()) {
+  const out = [];
   // planInfo.monthly*Credits are the plan's nominal ceilings, not this account's
   // actual allowance — on a Google AI Pro tier they disagree with the available
   // balance by two orders of magnitude. Report the balance as a plain number and
@@ -229,6 +253,49 @@ function parseUserStatus(status, now = Date.now()) {
     out.push(metric('ag:flow-credits', 'Flow Credits', 'antigravity', null, null, now, `剩 ${plan.availableFlowCredits}`));
   }
 
+  return out;
+}
+
+// RetrieveUserQuotaSummary: response.groups[].buckets[], each bucket one
+// rolling window of one pool (bucketId such as gemini-5h or 3p-weekly).
+// remainingFraction has been seen both bare and wrapped as a protobuf oneof.
+function fractionOf(bucket) {
+  const raw = bucket.remaining?.remainingFraction ?? bucket.remainingFraction;
+  const value = typeof raw === 'object' && raw !== null ? raw.value : raw;
+  return typeof value === 'number' ? value : null;
+}
+
+function windowLabel(bucket) {
+  const id = `${bucket.bucketId ?? ''} ${bucket.window ?? ''}`.toLowerCase();
+  if (/5h|5_hour|five/.test(id)) return '5 小時';
+  if (/week|7d/.test(id)) return '7 天';
+  return bucket.displayName ?? bucket.window ?? bucket.bucketId ?? '';
+}
+
+function parseQuotaSummary(summary, now = Date.now()) {
+  const out = [];
+  for (const group of summary.groups ?? []) {
+    const name = group.displayName ?? 'Antigravity';
+    const claude = isClaudeModel(name) || (group.buckets ?? []).some((b) => /^3p/i.test(b.bucketId ?? ''));
+    for (const bucket of group.buckets ?? []) {
+      const remaining = fractionOf(bucket);
+      if (remaining === null) continue;
+      const resetsAt = bucket.resetTime ? Date.parse(bucket.resetTime) : null;
+      const id = bucket.bucketId ?? `${name}:${windowLabel(bucket)}`;
+      out.push(
+        metric(
+          `ag:${id}`,
+          `${name} ${windowLabel(bucket)}`.trim(),
+          'antigravity',
+          (1 - remaining) * 100,
+          Number.isFinite(resetsAt) ? resetsAt : null,
+          now,
+          null,
+          claude ? 'antigravity-claude' : 'default'
+        )
+      );
+    }
+  }
   return out;
 }
 
@@ -329,4 +396,6 @@ function start(onUpdate) {
   return stopOpenAI;
 }
 
-module.exports = { start, summarize, parseUserStatus, fetchAntigravity, CLAUDE_STATUSLINE_FILE };
+module.exports = {
+  start, summarize, parseUserStatus, parseQuotaSummary, fetchAntigravity, readServer, CLAUDE_STATUSLINE_FILE,
+};

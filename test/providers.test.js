@@ -11,7 +11,7 @@ require.cache[resourcesPath] = {
   id: resourcesPath, filename: resourcesPath, loaded: true,
   exports: { scriptPath: (name) => name },
 };
-const { fetchAntigravity } = require('../src/main/providers');
+const { fetchAntigravity, parseQuotaSummary, readServer } = require('../src/main/providers');
 
 const now = () => 1_000;
 const userStatus = {
@@ -68,4 +68,70 @@ test('returns quota from the first port that answers', async () => {
   assert.equal(result.ok, true);
   assert.equal(result.metrics[0].source, 'antigravity');
   assert.equal(result.metrics[0].usedPct, 25);
+});
+
+// Shaped after the RetrieveUserQuotaSummary payload other monitors document for
+// the Antigravity 2.x app; no live capture yet.
+const summary = {
+  groups: [
+    {
+      displayName: 'Gemini Models',
+      buckets: [
+        { bucketId: 'gemini-5h', remaining: { remainingFraction: 0.9 }, resetTime: '2026-12-16T10:00:00Z' },
+        { bucketId: 'gemini-weekly', remaining: { remainingFraction: { case: 'remainingFraction', value: 0.6 } } },
+      ],
+    },
+    {
+      displayName: 'Claude and GPT models',
+      buckets: [{ bucketId: '3p-5h', remainingFraction: 0.5, resetTime: '2026-12-16T09:00:00Z' }],
+    },
+  ],
+};
+
+test('reads the 2.x quota summary, bare and oneof fractions alike', () => {
+  const metrics = parseQuotaSummary(summary, 1_000);
+  assert.deepEqual(metrics.map((m) => m.key), ['ag:gemini-5h', 'ag:gemini-weekly', 'ag:3p-5h']);
+  assert.deepEqual(metrics.map((m) => Math.round(m.usedPct)), [10, 40, 50]);
+  assert.deepEqual(metrics.map((m) => m.label), ['Gemini Models 5 小時', 'Gemini Models 7 天', 'Claude and GPT models 5 小時']);
+  assert.equal(metrics[1].resetsAt, null);
+  assert.equal(metrics[2].accent, 'antigravity-claude');
+  assert.equal(metrics[0].accent, 'default');
+});
+
+test('prefers the summary and keeps the credit balance from GetUserStatus', async () => {
+  const result = await fetchAntigravity({
+    discover: async () => [{ csrf: 't', ports: [1] }],
+    query: async () => ({
+      summary,
+      status: { planStatus: { availablePromptCredits: 500 } },
+      code: 200,
+    }),
+    now,
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.metrics.map((m) => m.key), ['ag:gemini-5h', 'ag:gemini-weekly', 'ag:3p-5h', 'ag:prompt-credits']);
+});
+
+test('falls back to per-model quota when the summary is missing (older IDE)', async () => {
+  const calls = [];
+  const call = async (_port, _csrf, method) => {
+    calls.push(method);
+    return method === 'GetUserStatus' ? { body: { userStatus }, code: 200 } : { body: null, code: 404 };
+  };
+  const read = await readServer(1, 't', call);
+  assert.deepEqual(calls, ['RetrieveUserQuotaSummary', 'GetUserStatus']);
+  assert.equal(read.summary, null);
+  const result = await fetchAntigravity({
+    discover: async () => [{ csrf: 't', ports: [1] }],
+    query: async () => read,
+    now,
+  });
+  assert.equal(result.metrics[0].usedPct, 25);
+});
+
+test('unwraps the summary from its response envelope', async () => {
+  const read = await readServer(1, 't', async (_p, _c, method) => (
+    method === 'RetrieveUserQuotaSummary' ? { body: { response: summary }, code: 200 } : { body: null, code: 200 }
+  ));
+  assert.equal(read.summary, summary);
 });
