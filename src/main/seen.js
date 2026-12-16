@@ -4,7 +4,9 @@
 // machine. A hint such as "please open Antigravity" is only useful to someone
 // who uses Antigravity; to everyone else it is noise that never goes away.
 // Having read a source once is the one sign of use that needs no guessing at
-// install paths, so a source that has never been read shows nothing at all.
+// install paths, so a source that has never been read shows nothing at all. The
+// exception is a source caught running right now: that is use as well, and its
+// hint says why the reading is missing.
 
 const fs = require('fs');
 const os = require('os');
@@ -32,14 +34,15 @@ function createSeen(file = SEEN_FILE) {
 }
 
 // Status rows (no percentage and no balance of their own) are hints. A source
-// with a real reading is marked as seen; one never seen loses its hints.
+// with a real reading is marked as seen; one never seen loses its hints, unless
+// they come from a source that is running.
 function gateHints(source, metrics, seen) {
   const real = metrics.filter((m) => !m.hint);
   if (real.length) {
     seen.mark(source);
     return metrics;
   }
-  return seen.has(source) ? metrics : [];
+  return seen.has(source) || metrics.some((m) => m.running) ? metrics : [];
 }
 
 module.exports = { createSeen, gateHints, SEEN_FILE };

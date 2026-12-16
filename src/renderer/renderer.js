@@ -367,8 +367,11 @@ function describe(m) {
   return '';
 }
 
+// A time alone reads as today's, so a reading from any other day carries its date.
 function clock(ts) {
-  return new Date(ts).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const at = new Date(ts);
+  const time = at.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString('zh-TW')} ${time}`;
 }
 
 function countdown(ts) {

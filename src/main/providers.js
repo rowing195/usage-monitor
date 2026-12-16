@@ -27,6 +27,7 @@ const ANTIGRAVITY_POLL_MS = 60 * 1000;
 const DISCOVERY_TIMEOUT_MS = 15 * 1000;
 const RPC_TIMEOUT_MS = 5 * 1000;
 const RPC_SERVICE = '/exa.language_server_pb.LanguageServerService';
+const ANTIGRAVITY_DAEMON_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'daemon');
 
 // `accent` drives the colour a metric is drawn in, independent of severity.
 function metric(key, label, source, usedPct, resetsAt, updatedAt, text = null, accent = 'default') {
@@ -70,8 +71,11 @@ function watchClaude(onChange) {
 
 /* ---------- Antigravity ---------- */
 
-// Each running language server exposes a Connect RPC endpoint on localhost and
-// carries its own CSRF token on its command line.
+// Each running language server exposes a Connect RPC endpoint on localhost. Older
+// versions carry their CSRF token on the command line; 2.41 no longer does, and
+// is then listed with a null `csrf` for addDaemonToken to fill in. `named` says
+// the command line identifies the server as Antigravity's, since other editors
+// ship a language_server too.
 function discoverServers() {
   return new Promise((resolve) => {
     execFile(
@@ -97,6 +101,32 @@ function discoverServers() {
       }
     );
   });
+}
+
+// Antigravity 2.x leaves its token in hub_<port>.json instead. This is internal to
+// Antigravity and undocumented, so it may move again. The files outlive their
+// server and Windows reuses pids, so one counts only if its port is also among
+// those the running server listens on.
+function readDaemonFiles(dir) {
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names.flatMap((name) => {
+    try {
+      return [JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function addDaemonToken(server, dir) {
+  if (server.csrf) return server;
+  const own = readDaemonFiles(dir).find((d) => d.pid === server.pid && server.ports.includes(d.httpsPort));
+  return own ? { ...server, csrf: own.csrfToken, ports: [own.httpsPort] } : server;
 }
 
 function rpc(port, csrf, method) {
@@ -162,15 +192,22 @@ function antigravityStatus(text, now = Date.now()) {
 }
 
 async function fetchAntigravity({
-  discover = discoverServers, query = readServer, now = () => Date.now(),
+  discover = discoverServers, query = readServer, daemonDir = ANTIGRAVITY_DAEMON_DIR, now = () => Date.now(),
 } = {}) {
   const servers = await discover();
   if (servers === null) return { metrics: [antigravityStatus('偵測 Antigravity 失敗', now())], ok: false };
   if (servers.length === 0) return { metrics: [antigravityStatus('請開啟 Antigravity', now())], ok: false };
 
+  const running = servers.some((s) => s.named);
+  const unreadable = (why) => ({
+    metrics: [{ ...antigravityStatus(`讀不到額度（${why}）`, now()), running }], ok: false,
+  });
+  const readable = servers.map((s) => addDaemonToken(s, daemonDir)).filter((s) => s.csrf);
+  if (readable.length === 0) return unreadable('找不到 token');
+
   let lastCode = null;
   let answered = false;
-  for (const server of servers) {
+  for (const server of readable) {
     for (const port of server.ports ?? []) {
       const { status, summary, code } = await query(port, server.csrf);
       if (code !== null && code !== undefined) lastCode = code;
@@ -184,8 +221,7 @@ async function fetchAntigravity({
     }
   }
 
-  const why = answered ? '沒有額度資料' : lastCode ? `HTTP ${lastCode}` : '連不上';
-  return { metrics: [antigravityStatus(`讀不到額度（${why}）`, now())], ok: false };
+  return unreadable(answered ? '沒有額度資料' : lastCode ? `HTTP ${lastCode}` : '連不上');
 }
 
 function isClaudeModel(label) {
@@ -324,22 +360,16 @@ function lastUsedAt(key) {
   return consumption.get(key)?.at ?? null;
 }
 
+// An elapsed reset is not evidence of zero usage: the quota may have been spent
+// again where this app cannot see it, such as Claude's desktop app. The reading
+// is stale until a new one arrives.
 function isStale(m, now) {
-  return now - m.updatedAt > STALE_MS[m.source];
-}
-
-// A rolling window past its reset time is empty again. That much is certain;
-// anything between the last reading and the reset would be a guess.
-function decorate(m, now) {
-  // An elapsed OpenAI reset is not evidence of zero usage: refresh it first.
-  if (m.source === 'openai' && m.resetsAt && now >= m.resetsAt) return { ...m, stale: true };
-  if (m.usedPct !== null && m.resetsAt && now >= m.resetsAt) return { ...m, usedPct: 0, stale: false };
-  return { ...m, stale: isStale(m, now) };
+  return now - m.updatedAt > STALE_MS[m.source] || Boolean(m.resetsAt && now >= m.resetsAt);
 }
 
 function summarize(metrics, now = Date.now()) {
   trackConsumption(metrics, now);
-  const decorated = metrics.map((m) => ({ ...decorate(m, now), lastUsedAt: lastUsedAt(m.key) }));
+  const decorated = metrics.map((m) => ({ ...m, stale: isStale(m, now), lastUsedAt: lastUsedAt(m.key) }));
 
   // Only metrics with a percentage we trust can claim to be "the most dangerous".
   const rankable = decorated.filter((m) => typeof m.usedPct === 'number');

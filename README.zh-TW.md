@@ -37,13 +37,13 @@ Usage Monitor 是一顆 Windows 上常駐置頂的小懸浮球，追蹤的是三
 - **有機流動動效與彈簧物理（Fluid Morphing）。** 懸浮球登場彈性回彈、滑鼠懸停立體高光、面板阻尼展開與明細項錯落淡入；百分比更新採用平滑滾動 Ticker，進度環具備彈性緩動。
 - **待機呼吸與警報光暈。** 待機時微光緩慢起伏；70% 警告（琥珀黃）與 90% 危險（警戒紅）時外圈自動產生柔和脈衝波紋——僅限會發光的外觀。儀器改為從錶面內側點亮，並替被跨過的那一格刻度上色；紙墨則是整顆圓盤翻成實心墨色，因為印刷不會閃。
 - **GPU 60fps 硬體加速。** 獨立合成圖層渲染，確保所有幾何變形與呼吸動效在 Windows 透明視窗下絲滑不掉幀。
-- **老實面對過期資料。** 超過新鮮度門檻的讀數會轉灰，標示「資料截至 HH:MM」，不做內插、不假裝精準。
+- **老實面對過期資料。** 超過新鮮度門檻的讀數會轉灰，標示「資料截至 HH:MM」（不是今天的會加上日期），不做內插、不假裝精準。
 - **收合不佔位。** 拖到任一螢幕邊緣就收成一小條梯形，懸停點亮、點擊展開。
 - **不會默默在跑。** 通知區域（右下角）有常駐圖示，不必去找那顆半透明的球才能確認「到底有沒有開」。滑鼠停上去看最吃緊的那筆額度，左鍵顯示／隱藏懸浮球，右鍵叫出其餘選項。
 - **開機自動啟動。** 設定面板裡一個開關就能向 Windows 註冊——僅限安裝版，portable 版沒有固定路徑可註冊。
 - **只用顏色示警。** 不彈通知、不轟炸提醒——70% 琥珀色、90% 紅色。
 - **App 內建 Claude Code 整合。** 在設定面板裡按一下就能安裝或移除必要的 statusline，不用手動編輯 JSON。
-- **Antigravity 不需要額外的 CLI。** 直接打本機 language server 的 Connect API，不依賴那套（又慢又偶爾故障的）`antigravity-usage` 工具。
+- **Antigravity 不需要額外的 CLI。** 直接打本機 language server 的 Connect API，不依賴那套（又慢又偶爾故障的）`antigravity-usage` 工具。新版（實測 2.41）不再把本機 API 的 token 放在命令列，因此改從 `~/.gemini/antigravity/daemon` 讀取，且只送往 `127.0.0.1` 上的該伺服器。這個位置沒有官方文件，Antigravity 日後改版可能會變。
 
 ## 運作方式
 
@@ -75,7 +75,7 @@ src/
 
 scripts/
 ├── statusline.js               Claude Code 的 statusline 腳本本體
-├── discover-antigravity.ps1    找出 Antigravity language server 的 port 與 CSRF token
+├── discover-antigravity.ps1    找出 Antigravity language server 的 port，以及舊版的 CSRF token
 └── install-statusline.js       舊版獨立安裝腳本（已被 app 內建的安裝功能取代）
 
 start.vbs / start.bat           啟動器，不留下 console 視窗
@@ -135,7 +135,7 @@ Claude 的百分比只能透過 Claude Code 的 statusline 在本機取得。打
 
 程式會搜尋 PATH 中的原生 Codex、npm 標準安裝位置與 Windows Codex 桌面版的本機 bin 目錄；自訂安裝可設定環境變數 `CODEX_EXECUTABLE` 為 `codex.exe` 完整路徑。登入狀態由 Codex 自行處理，支援它原本的 `CODEX_HOME` 設定，監控器不讀取或複製登入憑證。此來源不是 ChatGPT 一般聊天額度或 OpenAI API 帳單。
 
-使用 [OpenAI 官方 app-server 額度介面](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)，僅初始化並讀取額度，不建立對話。連線失敗時保留原讀數，超過 3 分鐘標示過期；跨過重置時間但尚未取得新讀數時也會標示過期，不假設用量為零。曾經讀到過 Codex 額度的電腦，之後找不到 Codex 或無法取得額度時面板會顯示提示；從沒讀到過就完全不顯示 Codex，Antigravity 也一樣。
+使用 [OpenAI 官方 app-server 額度介面](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)，僅初始化並讀取額度，不建立對話。連線失敗時保留原讀數，超過 3 分鐘標示過期；跨過重置時間但尚未取得新讀數時也會標示過期，不假設用量為零。曾經讀到過 Codex 額度的電腦，之後找不到 Codex 或無法取得額度時面板會顯示提示；從沒讀到過就完全不顯示 Codex，Antigravity 也一樣；例外是 Antigravity 正在執行卻讀不到額度時，會顯示原因。
 
 ## 已知限制
 
