@@ -355,10 +355,12 @@ body {
   transform: rotate(30deg);
 }
 
-#settings-toggle.active {
+/* As a back arrow it no longer spins: rotating an arrow points it somewhere else. */
+#settings-toggle.active,
+#settings-toggle.active:hover {
   background: rgba(var(--overlay-rgb), 0.1);
   color: var(--text);
-  transform: rotate(90deg);
+  transform: none;
 }
 
 .view {

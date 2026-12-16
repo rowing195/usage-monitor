@@ -37,13 +37,13 @@ This project exists because "usage" dashboards that report token counts don't an
 - **Fluid morphing & spring physics.** Elastic spring overshoot on appearance, 3D hover highlights, smooth damped panel spring-in with staggered row fade-ins, animated numeric ticker, and elastic ring easing.
 - **Breathing glow & urgency pulses.** Subtle 4s breathing glow during standby; soft pulsing alert waves automatically trigger at 70% (amber) and 90% (red) thresholds — in the looks that glow at all. Instrument lights the dial from within and colours the graduation the needle has passed; paper inverts the whole disc to solid ink instead, because print does not pulse.
 - **60fps GPU hardware acceleration.** Full compositing layer isolation ensures buttery-smooth rendering with zero jank on Windows transparent windows.
-- **Honest about stale data.** A reading past its freshness window turns grey and shows "as of HH:MM" instead of guessing — no interpolation, no fake precision.
+- **Honest about stale data.** A reading past its freshness window turns grey and shows "as of HH:MM" (with the date if it is not from today) instead of guessing — no interpolation, no fake precision.
 - **Dock, don't clutter.** Drag to any screen edge to collapse into a small tab; hover lights it up, click reopens it.
 - **Never running invisibly.** A tray icon in the notification area answers "is it actually on?" without hunting for a faded orb. Hover it for the tightest quota reading; left-click to show or hide the orb, right-click for the rest.
 - **Launch at login.** One switch in the settings panel registers the app with Windows — installed builds only, since a portable build has no stable path to register.
 - **Color-only alerts.** No popups, no notification spam — amber at 70%, red at 90%.
 - **In-app Claude Code integration.** Install or remove the required status line straight from the settings panel — no manual JSON editing.
-- **Antigravity without an extra CLI.** Talks directly to the local language server's Connect API; no dependency on the (slow, occasionally broken) `antigravity-usage` tool.
+- **Antigravity without an extra CLI.** Talks directly to the local language server's Connect API; no dependency on the (slow, occasionally broken) `antigravity-usage` tool. Recent versions (seen on 2.41) no longer put the local API's token on their command line, so it is read from `~/.gemini/antigravity/daemon` and sent only to that server on `127.0.0.1`. That location is undocumented and may change in a future Antigravity update.
 
 ## How it works
 
@@ -75,7 +75,7 @@ src/
 
 scripts/
 ├── statusline.js               the Claude Code status line script itself
-├── discover-antigravity.ps1    locates the Antigravity language server's port + CSRF token
+├── discover-antigravity.ps1    locates the Antigravity language server's port, and its CSRF token on older versions
 └── install-statusline.js       legacy standalone installer (superseded by the in-app one)
 
 start.vbs / start.bat           launchers with no lingering console window
@@ -133,7 +133,7 @@ Install Codex and sign in with your ChatGPT subscription, then restart Usage Mon
 
 Discovery checks native executables on PATH, standard npm installation locations, and the Windows Codex desktop app's local bin directory. For a custom installation, set `CODEX_EXECUTABLE` to the full path of `codex.exe`. Codex handles authentication and honors its existing `CODEX_HOME`; the monitor does not read or copy login credentials.
 
-The [official app-server interface](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) is used only to initialize and read rate limits, without creating conversations. Failed polls retain their original timestamps and turn stale after three minutes. A passed reset time also marks a reading stale until it is refreshed, rather than assuming zero usage. Missing Codex or unavailable quota is shown as a panel hint.
+The [official app-server interface](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt) is used only to initialize and read rate limits, without creating conversations. Failed polls retain their original timestamps and turn stale after three minutes. A passed reset time also marks a reading stale until it is refreshed, rather than assuming zero usage. Once Codex has been read on this machine, a missing Codex or unavailable quota is shown as a panel hint; a source that has never been read, Codex or Antigravity, shows nothing at all, except that an Antigravity that is running but unreadable says why.
 
 ## Known limitations
 

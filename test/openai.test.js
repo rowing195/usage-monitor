@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { parseRateLimits, readRateLimits } = require('../src/main/openai');
+const { APP_SERVER_ARGS, killProcessTree, parseRateLimits, readRateLimits } = require('../src/main/openai');
 
 const primary = { usedPercent: 46, windowDurationMins: 300, resetsAt: 2_000_000_000 };
 const secondary = { usedPercent: 7, windowDurationMins: 10080, resetsAt: 2_000_010_000 };
@@ -46,7 +46,8 @@ function fakeServer(reply) {
     requests.push(request);
     queueMicrotask(() => reply(request, child));
   });
-  return { child, requests, spawnProcess: () => child };
+  const spawned = [];
+  return { child, requests, spawned, spawnProcess: (file, args) => { spawned.push({ file, args }); return child; } };
 }
 
 test('stdio handshake only reads limits and cleans up the server', async () => {
@@ -84,6 +85,131 @@ test('timeout and cancellation both terminate the child', async () => {
   controller.abort();
   await assert.rejects(pending, /cancelled/);
   assert.equal(other.child.killed, true);
+});
+
+test('app-server starts with plugins off so no marketplace clone is left behind', async () => {
+  assert.deepEqual(APP_SERVER_ARGS, ['-c', 'features.plugins=false', 'app-server']);
+  const server = fakeServer((request, child) => {
+    if (request.method === 'initialize') child.stdout.write('{"id":0,"result":{}}\n');
+    if (request.method === 'account/rateLimits/read') {
+      child.stdout.write(JSON.stringify({ id: 1, result: { rateLimits: { primary } } }) + '\n');
+    }
+  });
+  await readRateLimits('fake', server);
+  assert.deepEqual(server.spawned, [{ file: 'fake', args: APP_SERVER_ARGS }]);
+});
+
+test('the process tree is ended before stdin is closed', async () => {
+  const order = [];
+  const server = fakeServer((request, child) => {
+    if (request.method === 'initialize') child.stdout.write('{"id":0,"result":{}}\n');
+    if (request.method === 'account/rateLimits/read') {
+      child.stdout.write(JSON.stringify({ id: 1, result: { rateLimits: { primary } } }) + '\n');
+    }
+  });
+  server.child.stdin.on('close', () => order.push('stdin closed'));
+  await readRateLimits('fake', { ...server, killTree: () => order.push('tree killed') });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, ['tree killed', 'stdin closed']);
+});
+
+test('on Windows the whole tree is ended with taskkill, not just codex.exe', async () => {
+  const calls = [];
+  const killer = new EventEmitter();
+  const child = { pid: 4321, killed: false, kill() { this.killed = true; } };
+  const done = killProcessTree(child, { platform: 'win32', spawnProcess: (file, args) => { calls.push([file, args]); return killer; } });
+  assert.deepEqual(calls, [['taskkill', ['/PID', '4321', '/T', '/F']]]);
+  killer.emit('exit', 0);
+  await done;
+  assert.equal(child.killed, false);
+});
+
+test('a taskkill that cannot start falls back to a plain kill', async () => {
+  const killer = new EventEmitter();
+  const child = { pid: 4321, killed: false, kill() { this.killed = true; } };
+  const done = killProcessTree(child, { platform: 'win32', spawnProcess: () => killer });
+  killer.emit('error', new Error('taskkill missing'));
+  await done;
+  assert.equal(child.killed, true);
+});
+
+test('a taskkill that exits non-zero falls back to a plain kill', async () => {
+  const killer = new EventEmitter();
+  const child = { pid: 4321, killed: false, kill() { this.killed = true; } };
+  const done = killProcessTree(child, { platform: 'win32', spawnProcess: () => killer });
+  killer.emit('exit', 128);
+  await done;
+  assert.equal(child.killed, true);
+});
+
+test('a taskkill that never finishes falls back to a plain kill after the timeout', async () => {
+  const killer = new EventEmitter();
+  const child = { pid: 4321, killed: false, kill() { this.killed = true; } };
+  await killProcessTree(child, { platform: 'win32', spawnProcess: () => killer, timeoutMs: 20 });
+  assert.equal(child.killed, true);
+});
+
+test('elsewhere, or without a pid, a plain kill is used', async () => {
+  const spawnProcess = () => { throw new Error('should not spawn'); };
+  const linux = { pid: 1, killed: false, kill() { this.killed = true; } };
+  await killProcessTree(linux, { platform: 'linux', spawnProcess });
+  assert.equal(linux.killed, true);
+  const noPid = { killed: false, kill() { this.killed = true; } };
+  await killProcessTree(noPid, { platform: 'win32', spawnProcess });
+  assert.equal(noPid.killed, true);
+  await killProcessTree(undefined, { platform: 'win32', spawnProcess });
+});
+
+// Codex exits on its own once stdin closes. If stdin closed while taskkill was
+// still running, taskkill would find no PID and the git children would stay.
+function slowTaskkill(order) {
+  let finishKill;
+  const killTree = () => {
+    order.push('taskkill started');
+    return new Promise((resolve) => {
+      finishKill = () => { order.push('taskkill finished'); resolve(); };
+    });
+  };
+  return { killTree, finish: () => finishKill() };
+}
+
+test('stdin stays open until a slow taskkill has finished', async () => {
+  const order = [];
+  const slow = slowTaskkill(order);
+  const server = fakeServer((request, child) => {
+    if (request.method === 'initialize') child.stdout.write('{"id":0,"result":{}}\n');
+    if (request.method === 'account/rateLimits/read') {
+      child.stdout.write(JSON.stringify({ id: 1, result: { rateLimits: { primary } } }) + '\n');
+    }
+  });
+  server.child.stdin.on('close', () => order.push('stdin closed'));
+  let settled = false;
+  const read = readRateLimits('fake', { ...server, killTree: slow.killTree }).then(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual(order, ['taskkill started']);
+  assert.equal(server.child.stdin.destroyed, false);
+  assert.equal(settled, false);
+  slow.finish();
+  await read;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, ['taskkill started', 'taskkill finished', 'stdin closed']);
+});
+
+test('cancelling a read (app quit) also waits for taskkill before closing stdin', async () => {
+  const order = [];
+  const slow = slowTaskkill(order);
+  const server = fakeServer(() => {}); // never answers, like a read still in flight
+  server.child.stdin.on('close', () => order.push('stdin closed'));
+  const controller = new AbortController();
+  const read = readRateLimits('fake', { ...server, killTree: slow.killTree, signal: controller.signal });
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(server.child.stdin.destroyed, false);
+  slow.finish();
+  await assert.rejects(read, /cancelled/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, ['taskkill started', 'taskkill finished', 'stdin closed']);
 });
 
 test('missing executable rejects cleanly', async () => {
