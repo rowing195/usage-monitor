@@ -85,11 +85,13 @@ function discoverServers() {
       ],
       { timeout: DISCOVERY_TIMEOUT_MS, windowsHide: true },
       (err, stdout) => {
-        if (err) return resolve([]);
+        // null means discovery itself failed, as opposed to finding nothing.
+        if (err) return resolve(null);
         try {
-          resolve(JSON.parse(stdout));
+          const servers = JSON.parse(stdout);
+          resolve(Array.isArray(servers) ? servers : null);
         } catch {
-          resolve([]);
+          resolve(null);
         }
       }
     );
@@ -117,34 +119,54 @@ function getUserStatus(port, csrf) {
         let body = '';
         res.on('data', (c) => (body += c));
         res.on('end', () => {
-          if (res.statusCode !== 200) return resolve(null);
+          if (res.statusCode !== 200) return resolve({ status: null, code: res.statusCode });
           try {
-            resolve(JSON.parse(body).userStatus ?? null);
+            resolve({ status: JSON.parse(body).userStatus ?? null, code: res.statusCode });
           } catch {
-            resolve(null);
+            resolve({ status: null, code: res.statusCode });
           }
         });
       }
     );
 
-    req.on('error', () => resolve(null));
+    req.on('error', () => resolve({ status: null, code: null }));
     req.on('timeout', () => {
       req.destroy();
-      resolve(null);
+      resolve({ status: null, code: null });
     });
     req.write(JSON.stringify({ metadata: { ideName: 'antigravity', extensionName: 'antigravity', locale: 'en' } }));
     req.end();
   });
 }
 
-async function fetchAntigravity() {
-  for (const server of await discoverServers()) {
-    for (const port of server.ports) {
-      const status = await getUserStatus(port, server.csrf);
-      if (status) return parseUserStatus(status);
+// Without a row of its own, a missing Antigravity reading simply vanished from
+// the panel, and nothing said whether the app was closed or the read failed.
+function antigravityStatus(text, now = Date.now()) {
+  return metric('ag:status', 'Antigravity', 'antigravity', null, null, now, text);
+}
+
+async function fetchAntigravity({
+  discover = discoverServers, query = getUserStatus, now = () => Date.now(),
+} = {}) {
+  const servers = await discover();
+  if (servers === null) return { metrics: [antigravityStatus('偵測 Antigravity 失敗', now())], ok: false };
+  if (servers.length === 0) return { metrics: [antigravityStatus('請開啟 Antigravity', now())], ok: false };
+
+  let lastCode = null;
+  let answered = false;
+  for (const server of servers) {
+    for (const port of server.ports ?? []) {
+      const { status, code } = await query(port, server.csrf);
+      if (code !== null && code !== undefined) lastCode = code;
+      if (!status) continue;
+      answered = true;
+      const metrics = parseUserStatus(status, now());
+      if (metrics.length) return { metrics, ok: true };
     }
   }
-  return [];
+
+  const why = answered ? '沒有額度資料' : lastCode ? `HTTP ${lastCode}` : '連不上';
+  return { metrics: [antigravityStatus(`讀不到額度（${why}）`, now())], ok: false };
 }
 
 function isClaudeModel(label) {
@@ -292,8 +314,14 @@ function start(onUpdate) {
     emit();
   });
 
+  let antigravityOk = false;
   const poll = async () => {
-    antigravity = await fetchAntigravity();
+    const result = await fetchAntigravity();
+    // Like Codex, a failed poll keeps the last real reading, which turns stale
+    // on its own, instead of wiping it; the status row shows only when there is
+    // nothing real to keep.
+    if (result.ok || !antigravityOk) antigravity = result.metrics;
+    antigravityOk = result.ok || antigravityOk;
     emit();
   };
   poll();
@@ -301,4 +329,4 @@ function start(onUpdate) {
   return stopOpenAI;
 }
 
-module.exports = { start, summarize, parseUserStatus, CLAUDE_STATUSLINE_FILE };
+module.exports = { start, summarize, parseUserStatus, fetchAntigravity, CLAUDE_STATUSLINE_FILE };
