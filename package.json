@@ -1,6 +1,6 @@
 {
   "name": "usage-monitor",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "private": true,
   "description": "Floating orb showing Claude, Antigravity and OpenAI Codex quota headroom",
   "author": "ian",
