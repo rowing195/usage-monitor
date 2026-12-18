@@ -55,6 +55,11 @@
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* For anything that loops forever. Stepped, because an eased loop makes the GPU
+     redraw on every display refresh for as long as the orb sits there: on a 170Hz
+     screen that is a fifth of a core spent on standby alone. */
+  --ease-loop: steps(8);
 }
 
 * {
@@ -120,7 +125,7 @@ body {
 
 #orb.idle {
   opacity: var(--idle-opacity);
-  animation: orb-standby-breath 4s ease-in-out infinite;
+  animation: orb-standby-breath 4s var(--ease-loop) infinite;
 }
 
 /* The disc sits under the ring and carries the depth: a soft gradient, a hairline
@@ -146,11 +151,11 @@ body {
 }
 
 #orb.warn::before {
-  animation: pulse-glow-warn 2.8s ease-in-out infinite;
+  animation: pulse-glow-warn 2.8s var(--ease-loop) infinite;
 }
 
 #orb.danger::before {
-  animation: pulse-glow-danger 1.8s ease-in-out infinite;
+  animation: pulse-glow-danger 1.8s var(--ease-loop) infinite;
 }
 
 #orb svg {
@@ -266,7 +271,7 @@ body {
 
 #nub.idle {
   opacity: var(--idle-opacity);
-  animation: nub-standby-breath 4s ease-in-out infinite;
+  animation: nub-standby-breath 4s var(--ease-loop) infinite;
 }
 
 #nub:hover #nub-shape {
@@ -854,11 +859,11 @@ body {
 /* An instrument does not bloom outward. The alert is the dial lighting from
    within, plus the graduation the needle has already gone past. */
 .theme-gauge #orb.warn::before {
-  animation: gauge-lamp-warn 2.8s ease-in-out infinite;
+  animation: gauge-lamp-warn 2.8s var(--ease-loop) infinite;
 }
 
 .theme-gauge #orb.danger::before {
-  animation: gauge-lamp-danger 1.8s ease-in-out infinite;
+  animation: gauge-lamp-danger 1.8s var(--ease-loop) infinite;
 }
 
 .theme-gauge #orb.warn .tick-70,
@@ -1252,7 +1257,7 @@ body {
 .theme-paper #nub.idle {
   opacity: calc(0.55 + var(--idle-opacity) * 0.45);
   filter: saturate(0.3);
-  animation: paper-standby-breath 4s ease-in-out infinite;
+  animation: paper-standby-breath 4s var(--ease-loop) infinite;
 }
 
 .theme-paper #panel {
